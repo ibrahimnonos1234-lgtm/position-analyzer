@@ -27,6 +27,11 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Fix duplicate Kotlin classes
+        working-directory: android
+        run: |
+          printf "\nconfigurations.all { exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8' }\n" >> app/build.gradle
+
       - name: Build APK
         working-directory: android
         run: |
