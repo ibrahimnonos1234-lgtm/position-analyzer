@@ -16,6 +16,12 @@
   input[type=text]{width:100%;box-sizing:border-box;padding:8px;font-size:15px;margin-bottom:6px}
   button{background:#3d7a3d;color:#fff;border:0;border-radius:6px;padding:10px 14px;margin:3px 6px 3px 0;font-size:15px}
   #out{background:#2a2a2a;border-radius:8px;padding:10px;margin-top:8px;font-family:monospace;white-space:pre-wrap;word-break:break-word;min-height:120px}
+  #explain{background:#24303a;border-radius:8px;padding:10px;margin-top:8px;line-height:1.7}
+  #explain h3{margin:0 0 6px 0;font-size:16px;color:#9fd3ff}
+  .ln{display:block;margin:4px 0}
+  .ar{direction:rtl;text-align:right;color:#ffe9a8;font-family:inherit}
+  .en{direction:ltr;text-align:left}
+  .joke{border-top:1px solid #3a4a58;margin-top:8px;padding-top:8px;color:#c9f7c9}
 </style>
 </head>
 <body>
@@ -32,6 +38,13 @@
   <button id="analyze">Analyze</button>
   <button id="stop">Stop</button>
   <div id="out">Loading engine...</div>
+  <div id="explain">
+    <h3>Explanation / الشرح</h3>
+    <div id="explainBody">
+      <span class="ln en">Press Analyze to see why the top move is best.</span>
+      <span class="ln ar">اضغط تحليل وشوف ليش هذي أحسن نقلة.</span>
+    </div>
+  </div>
 </div>
 <script src="lib/chess.min.js"></script>
 <script>
@@ -41,120 +54,15 @@ const boardEl = document.getElementById('board');
 const outEl = document.getElementById('out');
 const fenEl = document.getElementById('fen');
 const depthEl = document.getElementById('depth');
+const explainEl = document.getElementById('explainBody');
 const PIECES = {p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚'};
 
-depthEl.oninput = () => document.getElementById('dv').textContent = depthEl.value;
-
-function render() {
-  boardEl.innerHTML = '';
-  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
-    const rr = flipped ? 7 - r : r, cc = flipped ? 7 - c : c;
-    const sq = 'abcdefgh'[cc] + (8 - rr);
-    const d = document.createElement('div');
-    d.className = 'sq ' + (((rr + cc) % 2) ? 'dark' : 'light');
-    if (sel === sq) d.classList.add('sel');
-    if (targets.includes(sq)) d.classList.add('mv');
-    const p = game.get(sq);
-    if (p) {
-      d.textContent = PIECES[p.type];
-      d.style.color = p.color === 'w' ? '#fff' : '#000';
-      d.style.textShadow = p.color === 'w' ? '0 0 2px #000' : 'none';
-    }
-    d.onclick = () => click(sq);
-    boardEl.appendChild(d);
-  }
-  fenEl.value = game.fen();
-}
-
-function click(sq) {
-  if (sel && targets.includes(sq)) {
-    game.move({from: sel, to: sq, promotion: 'q'});
-    sel = null; targets = [];
-    onPositionChange();
-    return;
-  }
-  const p = game.get(sq);
-  if (p) {
-    sel = sq;
-    targets = game.moves({square: sq, verbose: true}).map(m => m.to);
-  } else {
-    sel = null; targets = [];
-  }
-  render();
-}
-
-function onPositionChange() {
-  engine.postMessage('stop');
-  render();
-  outEl.textContent = 'Position changed. Press Analyze.';
-}
-
-const engine = new Worker('stockfish/stockfish.js');
-let engineName = 'Stockfish';
-
-engine.onmessage = e => {
-  const line = typeof e.data === 'string' ? e.data : '';
-  if (line.startsWith('id name')) engineName = line.slice(8);
-  if (line.startsWith('info') && line.includes(' pv ')) showInfo(line);
-  if (line.startsWith('bestmove')) outEl.textContent += '\n\nSearch finished.';
+const NAMES = {
+  p: {en:'pawn', ar:'البيدق'}, n: {en:'knight', ar:'الفرس'},
+  b: {en:'bishop', ar:'الفيل'}, r: {en:'rook', ar:'القلعة'},
+  q: {en:'queen', ar:'الوزير'}, k: {en:'king', ar:'الملك'}
 };
-engine.postMessage('uci');
-engine.postMessage('isready');
-outEl.textContent = 'Engine loaded. Press Analyze.';
 
-function showInfo(line) {
-  const depth = (line.match(/ depth (\d+)/) || [])[1];
-  const cp = line.match(/score cp (-?\d+)/);
-  const mate = line.match(/score mate (-?\d+)/);
-  const pvUci = line.split(' pv ')[1].trim().split(/\s+/);
-  const sign = game.turn() === 'w' ? 1 : -1;
-  let evalText;
-  if (mate) {
-    const m = +mate[1] * sign;
-    evalText = (m > 0 ? 'White' : 'Black') + ' mates in ' + Math.abs(+mate[1]);
-  } else {
-    evalText = ((+cp[1] / 100) * sign).toFixed(2);
-    if (evalText > 0) evalText = '+' + evalText;
-  }
-  const sanPv = pvToSan(game.fen(), pvUci.slice(0, 10));
-  outEl.textContent =
-    `Engine: ${engineName}\n` +
-    `Depth: ${depth}\n` +
-    `Evaluation (White): ${evalText}\n` +
-    `Best line: ${sanPv.join(' ')}`;
-}
-
-function pvToSan(fen, uciMoves) {
-  const t = new Chess(fen);
-  const out = [];
-  for (const u of uciMoves) {
-    const m = t.move({from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4]});
-    if (!m) break;
-    out.push(m.san);
-  }
-  return out;
-}
-
-document.getElementById('analyze').onclick = () => {
-  if (game.game_over()) { outEl.textContent = 'Game is over.'; return; }
-  engine.postMessage('stop');
-  engine.postMessage('position fen ' + game.fen());
-  engine.postMessage('go depth ' + depthEl.value);
-  outEl.textContent = 'Analyzing...';
-};
-document.getElementById('stop').onclick = () => engine.postMessage('stop');
-document.getElementById('load').onclick = () => {
-  const ok = game.load(fenEl.value.trim());
-  if (!ok) { alert('Invalid FEN'); return; }
-  sel = null; targets = [];
-  onPositionChange();
-};
-document.getElementById('reset').onclick = () => {
-  game.reset(); sel = null; targets = [];
-  onPositionChange();
-};
-document.getElementById('flip').onclick = () => { flipped = !flipped; render(); };
-render();
-</script>
-</body>
-</html>
+const JOKES = [
+  {en:'Why did the king stay calm? He always has people checking on him.', ar:'ليش الملك دايم هادي؟ لأن الكل يسولف عليه بالشيكات.'},
+  {en:'Why don\'t p
