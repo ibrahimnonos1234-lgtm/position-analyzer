@@ -25,19 +25,19 @@ jobs:
           curl -fL https://cdn.jsdelivr.net/npm/chess.js@0.10.3/chess.js -o www/lib/chess.min.js
           grep -q "Chess" www/lib/chess.min.js
 
-      - name: Download Stockfish engine
+      - name: Download Stockfish 19 engine
         run: |
-          npm install stockfish@16.0.0 --prefix /tmp/sf
+          npm install stockfish@19.0.1 --prefix /tmp/sf
           PKG=/tmp/sf/node_modules/stockfish
-          F_JS=$(find "$PKG" -name 'stockfish-nnue-16-single.js' | head -1)
-          F_WASM=$(find "$PKG" -name 'stockfish-nnue-16-single.wasm' | head -1)
+          F_JS=$(find "$PKG" -name 'stockfish-19-lite-single.js' | head -1)
+          F_WASM=$(find "$PKG" -name 'stockfish-19-lite-single.wasm' | head -1)
           echo "JS:   $F_JS"
           echo "WASM: $F_WASM"
           test -n "$F_JS"
           test -n "$F_WASM"
           mkdir -p www/stockfish
-          cp "$F_JS" www/stockfish/stockfish-nnue-16-single.js
-          cp "$F_WASM" www/stockfish/stockfish-nnue-16-single.wasm
+          cp "$F_JS" www/stockfish/stockfish-19-lite-single.js
+          cp "$F_WASM" www/stockfish/stockfish-19-lite-single.wasm
           ls -la www/stockfish
 
       - name: Set up Capacitor Android project
