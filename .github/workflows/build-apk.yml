@@ -29,12 +29,17 @@ jobs:
       - name: Download Stockfish engine
         run: |
           npm install stockfish@16.0.0 --prefix /tmp/sf
-          ls -la /tmp/sf/node_modules/stockfish
-          ls -la /tmp/sf/node_modules/stockfish/bin
-          mkdir -p www/stockfish
-          cp -r /tmp/sf/node_modules/stockfish/bin/. www/stockfish/
-          ls -la www/stockfish
-          test -f www/stockfish/stockfish.js
+          cd /tmp/sf/node_modules/stockfish
+          echo "--- all files in package ---"
+          find . -type f -size +1k | head -100
+          mkdir -p "$GITHUB_WORKSPACE/www/stockfish"
+          find . -type f \( -name '*.js' -o -name '*.wasm' \) -exec cp {} "$GITHUB_WORKSPACE/www/stockfish/" \;
+          ENGINE=$(find . -type f -name '*stockfish*.js' -size +100k -printf '%s %p\n' | sort -rn | head -1 | cut -d' ' -f2)
+          echo "Engine file chosen: $ENGINE"
+          cp "$ENGINE" "$GITHUB_WORKSPACE/www/stockfish/stockfish.js"
+          echo "--- www/stockfish ---"
+          ls -la "$GITHUB_WORKSPACE/www/stockfish"
+          test -f "$GITHUB_WORKSPACE/www/stockfish/stockfish.js"
 
       - name: Set up Capacitor Android project
         run: |
