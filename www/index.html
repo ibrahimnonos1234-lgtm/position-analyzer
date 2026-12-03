@@ -118,8 +118,7 @@ const JOKES = [
 depthEl.oninput = () => dvEl.textContent = depthEl.value;
 
 // ---------- Engine (Stockfish over a Web Worker) ----------
-const engine = new Worker('stockfish/stockfish.js');
-
+const engine = new Worker('stockfish/stockfish-nnue-16-single.js');
 engine.onmessage = e => {
   const line = typeof e.data === 'string' ? e.data : '';
   if (line.startsWith('id name')) engineName = line.slice(8);
