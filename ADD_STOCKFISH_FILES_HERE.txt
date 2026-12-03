@@ -1,0 +1,1 @@
+Put stockfish.js and stockfish.wasm here (single-threaded build) from https://github.com/official-stockfish/Stockfish

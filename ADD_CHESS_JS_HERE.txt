@@ -1,0 +1,1 @@
+Put chess.min.js here (from https://github.com/jhlywa/chess.js/releases)

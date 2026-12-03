@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Position Analyzer</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#1e1e1e;color:#eee;margin:0;padding:12px;display:flex;flex-direction:column;align-items:center}
+  #board{display:grid;grid-template-columns:repeat(8,1fr);width:min(95vw,480px);aspect-ratio:1;border:2px solid #555}
+  .sq{display:flex;align-items:center;justify-content:center;font-size:min(9vw,44px);cursor:pointer;user-select:none}
+  .light{background:#f0d9b5}
+  .dark{background:#b58863}
+  .sel{outline:3px solid #6aa84f;outline-offset:-3px}
+  .mv{background:radial-gradient(circle,rgba(0,0,0,.25) 22%,transparent 24%)}
+  .controls{width:min(95vw,480px);margin-top:10px}
+  input[type=text]{width:100%;box-sizing:border-box;padding:8px;font-size:15px;margin-bottom:6px}
+  button{background:#3d7a3d;color:#fff;border:0;border-radius:6px;padding:10px 14px;margin:3px 6px 3px 0;font-size:15px}
+  #out{background:#2a2a2a;border-radius:8px;padding:10px;margin-top:8px;font-family:monospace;white-space:pre-wrap;word-break:break-word;min-height:120px}
+</style>
+</head>
+<body>
+<div id="board"></div>
+<div class="controls">
+  <input type="text" id="fen" placeholder="Paste a FEN (or leave as is)">
+  <button id="load">Load FEN</button>
+  <button id="flip">Flip</button>
+  <button id="reset">Start position</button>
+  <br>
+  Depth: <input type="range" id="depth" min="8" max="25" value="16">
+  <span id="dv">16</span>
+  <br>
+  <button id="analyze">Analyze</button>
+  <button id="stop">Stop</button>
+  <div id="out">Loading engine...</div>
+</div>
+<script src="lib/chess.min.js"></script>
+<script>
+const game = new Chess();
+let flipped = false, sel = null, targets = [];
+const boardEl = document.getElementById('board');
+const outEl = document.getElementById('out');
+const fenEl = document.getElementById('fen');
+const depthEl = document.getElementById('depth');
+const PIECES = {p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚'};
+
+depthEl.oninput = () => document.getElementById('dv').textContent = depthEl.value;
+
+function render() {
+  boardEl.innerHTML = '';
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const rr = flipped ? 7 - r : r, cc = flipped ? 7 - c : c;
+    const sq = 'abcdefgh'[cc] + (8 - rr);
+    const d = document.createElement('div');
+    d.className = 'sq ' + (((rr + cc) % 2) ? 'dark' : 'light');
+    if (sel === sq) d.classList.add('sel');
+    if (targets.includes(sq)) d.classList.add('mv');
+    const p = game.get(sq);
+    if (p) {
+      d.textContent = PIECES[p.type];
+      d.style.color = p.color === 'w' ? '#fff' : '#000';
+      d.style.textShadow = p.color === 'w' ? '0 0 2px #000' : 'none';
+    }
+    d.onclick = () => click(sq);
+    boardEl.appendChild(d);
+  }
+  fenEl.value = game.fen();
+}
+
+function click(sq) {
+  if (sel && targets.includes(sq)) {
+    game.move({from: sel, to: sq, promotion: 'q'});
+    sel = null; targets = [];
+    onPositionChange();
+    return;
+  }
+  const p = game.get(sq);
+  if (p) {
+    sel = sq;
+    targets = game.moves({square: sq, verbose: true}).map(m => m.to);
+  } else {
+    sel = null; targets = [];
+  }
+  render();
+}
+
+function onPositionChange() {
+  engine.postMessage('stop');
+  render();
+  outEl.textContent = 'Position changed. Press Analyze.';
+}
+
+const engine = new Worker('stockfish/stockfish.js');
+let engineName = 'Stockfish';
+
+engine.onmessage = e => {
+  const line = typeof e.data === 'string' ? e.data : '';
+  if (line.startsWith('id name')) engineName = line.slice(8);
+  if (line.startsWith('info') && line.includes(' pv ')) showInfo(line);
+  if (line.startsWith('bestmove')) outEl.textContent += '\n\nSearch finished.';
+};
+engine.postMessage('uci');
+engine.postMessage('isready');
+outEl.textContent = 'Engine loaded. Press Analyze.';
+
+function showInfo(line) {
+  const depth = (line.match(/ depth (\d+)/) || [])[1];
+  const cp = line.match(/score cp (-?\d+)/);
+  const mate = line.match(/score mate (-?\d+)/);
+  const pvUci = line.split(' pv ')[1].trim().split(/\s+/);
+  const sign = game.turn() === 'w' ? 1 : -1;
+  let evalText;
+  if (mate) {
+    const m = +mate[1] * sign;
+    evalText = (m > 0 ? 'White' : 'Black') + ' mates in ' + Math.abs(+mate[1]);
+  } else {
+    evalText = ((+cp[1] / 100) * sign).toFixed(2);
+    if (evalText > 0) evalText = '+' + evalText;
+  }
+  const sanPv = pvToSan(game.fen(), pvUci.slice(0, 10));
+  outEl.textContent =
+    `Engine: ${engineName}\n` +
+    `Depth: ${depth}\n` +
+    `Evaluation (White): ${evalText}\n` +
+    `Best line: ${sanPv.join(' ')}`;
+}
+
+function pvToSan(fen, uciMoves) {
+  const t = new Chess(fen);
+  const out = [];
+  for (const u of uciMoves) {
+    const m = t.move({from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4]});
+    if (!m) break;
+    out.push(m.san);
+  }
+  return out;
+}
+
+document.getElementById('analyze').onclick = () => {
+  if (game.game_over()) { outEl.textContent = 'Game is over.'; return; }
+  engine.postMessage('stop');
+  engine.postMessage('position fen ' + game.fen());
+  engine.postMessage('go depth ' + depthEl.value);
+  outEl.textContent = 'Analyzing...';
+};
+document.getElementById('stop').onclick = () => engine.postMessage('stop');
+document.getElementById('load').onclick = () => {
+  const ok = game.load(fenEl.value.trim());
+  if (!ok) { alert('Invalid FEN'); return; }
+  sel = null; targets = [];
+  onPositionChange();
+};
+document.getElementById('reset').onclick = () => {
+  game.reset(); sel = null; targets = [];
+  onPositionChange();
+};
+document.getElementById('flip').onclick = () => { flipped = !flipped; render(); };
+render();
+</script>
+</body>
+</html>
