@@ -9,11 +9,20 @@
   #wrap{position:relative;width:min(95vw,480px);aspect-ratio:1}
   #board{width:100%;height:100%;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border:2px solid #555;box-sizing:border-box}
   #arrows{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
-  .sq{display:flex;align-items:center;justify-content:center;font-size:min(8vw,40px);cursor:pointer;user-select:none;min-width:0;min-height:0}
+  .sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:min(8vw,40px);cursor:pointer;user-select:none;min-width:0;min-height:0}
   .light{background:#f0d9b5}
   .dark{background:#b58863}
   .sel{outline:3px solid #6aa84f;outline-offset:-3px}
-  .mv{background:radial-gradient(circle,rgba(0,0,0,.25) 22%,transparent 24%)}
+  .mv::after{content:"";position:absolute;width:26%;height:26%;left:37%;top:37%;border-radius:50%;background:rgba(40,40,40,.4);pointer-events:none}
+  .badge{position:absolute;top:-4px;right:-4px;width:22px;height:22px;border-radius:50%;color:#fff;font-size:12px;font-weight:bold;line-height:22px;text-align:center;pointer-events:none;z-index:2;box-shadow:0 0 3px #000}
+  .b-brilliant{background:#1bb5c9}
+  .b-great{background:#3c8dde}
+  .b-excellent{background:#4caf50}
+  .b-good{background:#8bc34a}
+  .b-mysterious{background:#ab47bc}
+  .b-bad{background:#ffa726}
+  .b-miss{background:#ff7043}
+  .b-blunder{background:#e53935}
   .controls{width:min(95vw,480px);margin-top:10px}
   input[type=text]{width:100%;box-sizing:border-box;padding:8px;font-size:15px;margin-bottom:6px}
   textarea{width:100%;box-sizing:border-box;min-height:90px;padding:8px;font-size:14px;font-family:monospace;margin-top:6px;background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:6px}
@@ -27,7 +36,7 @@
   .ln{display:block;margin:4px 0}
   .ar{direction:rtl;text-align:right;color:#ffe9a8;font-family:inherit}
   .en{direction:ltr;text-align:left}
-  .rline{font-family:monospace;font-size:14px;border-bottom:1px solid #3a4a58;padding:4px 0}
+  #rnav{display:none;background:#2a2a2a;border-radius:8px;padding:8px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -56,6 +65,13 @@
   <button id="stop">Stop</button>
   <div id="out" class="box">Loading engine...</div>
 
+  <div id="rnav">
+    <button id="rprev">◀ Prev</button>
+    <button id="rnext">Next ▶</button>
+    <button id="rexit">Exit review</button>
+    <div id="rstatus" class="note"></div>
+  </div>
+
   <div class="panel">
     <h3>Explanation / الشرح</h3>
     <div id="explainBody">
@@ -71,11 +87,11 @@
 
   <div class="panel">
     <h3>PGN review / مراجعة الـ PGN</h3>
-    <div class="note">Paste a finished game. The engine checks each move at the depth above, so long games take a while.</div>
+    <div class="note">Paste a finished game. The engine checks every position at the depth above, so long games take a while. Labels appear on the board.</div>
     <textarea id="pgn" placeholder="Paste a finished game in PGN here"></textarea>
     <button id="review">Review game</button>
     <div id="progress" class="note"></div>
-    <div id="review-out"></div>
+    <div id="review-out" class="box">No review yet.</div>
   </div>
 </div>
 
@@ -85,6 +101,7 @@ const game = new Chess();
 let flipped = false, sel = null, targets = [];
 let lastResult = null, reviewing = false, reviewCancel = false;
 let job = null, ignoreBest = 0, engineName = 'Stockfish';
+let review = null;
 
 const boardEl = document.getElementById('board');
 const svgEl = document.getElementById('arrows');
@@ -98,6 +115,8 @@ const movesEl = document.getElementById('moves');
 const pgnEl = document.getElementById('pgn');
 const progressEl = document.getElementById('progress');
 const reviewOutEl = document.getElementById('review-out');
+const rnavEl = document.getElementById('rnav');
+const rstatusEl = document.getElementById('rstatus');
 
 const PIECES = {p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚'};
 const NAMES = {
@@ -105,24 +124,34 @@ const NAMES = {
   b: {en:'bishop', ar:'الفيل'}, r: {en:'rook', ar:'القلعة'},
   q: {en:'queen', ar:'الوزير'}, k: {en:'king', ar:'الملك'}
 };
-const JOKES = [
-  {en:'Why did the king stay calm? He always has people checking on him.', ar:'ليش الملك دايم هادي؟ لأن الكل يسولف عليه بالشيكات.'},
-  {en:'Why don\'t pawns ever get invited to parties? They always get pushed around.', ar:'ليش البيدق ما ينعزم للحفلات؟ لأنه دايم يندفع من كل مكان.'},
-  {en:'What did the rook say to the bishop? "You always go diagonal, never straight!"', ar:'شنو قالت القلعة للفيل؟ "انت دايم تمشي قطري، ماكو استقامة عندك!"'},
-  {en:'Why was the knight so good at jumping? He never looked before he leapt.', ar:'ليش الفرس شاطر بالقفز؟ لأنه ما يبحث قبل ما يطلع.'},
-  {en:'Chess is like life: everyone has a plan until the first move.', ar:'الشطرنج مثل الحياة، الكل عنده خطة لحد ما يجي أول نقلة.'},
-  {en:'Why did the queen get a promotion? She knew how to cover all the ground.', ar:'ليش الوزير انترفع؟ لأنه يغطي كل الساحة.'},
-  {en:'Stop saying "I\'m not losing, I\'m just developing." Your king is in the corner.', ar:'بس خلاص قول "ما خسرت، عم أطوّر". الملك تعبان بالزاوية.'}
+const QUOTES = [
+  'And he sacrificed... THE ROOOOOOOOK!',
+  "The knight has jumped somewhere no knight has ever been. Nobody knows why, including the knight.",
+  "I did not lose this game. I entered a long endgame with my dignity, and then my dignity resigned.",
+  "This position is so complicated that even the engine is thinking about a sandwich.",
+  "I calculated twelve moves ahead. Unfortunately my opponent is already on move thirteen.",
+  "Castle early, regret later, but in a very stable way.",
+  "That was not a blunder. That was an experiment in creative losing.",
+  "The bishop moves diagonally because it refuses to face problems head on.",
+  "Every pawn dreams of becoming a queen. Mine dreams, then gets captured.",
+  "The king is perfectly safe. He has four pawn bodyguards who have never seen a battle.",
+  "One more move and I win. Just one more. That was three moves ago.",
+  "I am not stuck. I am thinking very, very loudly."
 ];
+const LABEL_ORDER = ['brilliant','great','excellent','good','mysterious','bad','miss','blunder'];
+const SYMBOLS = {
+  brilliant: '!!', great: '!', excellent: '✓', good: '✓',
+  mysterious: '?!', bad: '?!', miss: '✖', blunder: '??'
+};
 
 depthEl.oninput = () => dvEl.textContent = depthEl.value;
 
-// ---------- Engine (Stockfish over a Web Worker) ----------
-const engine = new Worker('stockfish/stockfish-nnue-16-single.js');
+// ---------- Engine: Stockfish 19 lite single-threaded ----------
+const engine = new Worker('stockfish/stockfish-19-lite-single.js');
+
 engine.onmessage = e => {
   const line = typeof e.data === 'string' ? e.data : '';
   if (line.startsWith('id name')) engineName = line.slice(8);
-  if (line === 'readyok' && !job) outEl.textContent = 'Engine loaded. Press Analyze.';
   if (line.startsWith('info') && line.includes(' pv ') && job) job.info = line;
   if (line.startsWith('bestmove')) {
     if (ignoreBest > 0) { ignoreBest--; return; }
@@ -134,11 +163,11 @@ engine.onmessage = e => {
 };
 engine.postMessage('uci');
 engine.postMessage('isready');
+outEl.textContent = 'Engine loaded. Press Analyze.';
 
 function runEngine(fen, depth) {
   return new Promise(resolve => {
     if (job) {
-      // Cancel the running search. Its bestmove will arrive later, so ignore it.
       ignoreBest++;
       const old = job;
       job = null;
@@ -213,6 +242,7 @@ function drawArrow() {
 
 function render() {
   boardEl.innerHTML = '';
+  const badge = review && review.cursor >= 0 ? review.items[review.cursor] : null;
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
     const rr = flipped ? 7 - r : r, cc = flipped ? 7 - c : c;
     const sq = 'abcdefgh'[cc] + (8 - rr);
@@ -226,6 +256,13 @@ function render() {
       d.style.color = p.color === 'w' ? '#fff' : '#000';
       d.style.textShadow = p.color === 'w' ? '0 0 2px #000' : 'none';
     }
+    if (badge && badge.dest === sq) {
+      const b = document.createElement('div');
+      b.className = 'badge b-' + badge.label;
+      b.textContent = SYMBOLS[badge.label] || '?';
+      b.title = badge.label;
+      d.appendChild(b);
+    }
     d.onclick = () => click(sq);
     boardEl.appendChild(d);
   }
@@ -235,6 +272,7 @@ function render() {
 }
 
 function click(sq) {
+  if (review) { review = null; updateReviewNav(); }
   if (sel && targets.includes(sq)) {
     game.move({from: sel, to: sq, promotion: 'q'});
     sel = null; targets = [];
@@ -252,7 +290,9 @@ function click(sq) {
 }
 
 function onPositionChange(msg) {
-  if (job) { engine.postMessage('stop'); }
+  if (job) engine.postMessage('stop');
+  review = null;
+  updateReviewNav();
   lastResult = null;
   render();
   outEl.textContent = msg || 'Position changed. Press Analyze.';
@@ -267,6 +307,10 @@ function uciOf(m) {
 }
 
 function renderMoves() {
+  if (review && review.cursor >= 0) {
+    movesEl.textContent = 'Reviewing the game on the board. Use Prev and Next.';
+    return;
+  }
   const hist = game.history({verbose: true});
   if (!hist.length) { movesEl.textContent = 'No moves yet.'; return; }
   const useUci = notationEl.value === 'UCI';
@@ -310,16 +354,18 @@ notationEl.onchange = () => {
   if (lastResult && lastResult.fen === game.fen()) showResult(lastResult);
 };
 
-// ---------- Explanation (English + Iraqi Arabic) ----------
+// ---------- Explanation (English + Iraqi Arabic, plus English quotes) ----------
 function setExplain(lines) {
   explainEl.innerHTML = '';
   for (const l of lines) {
     const en = document.createElement('span');
     en.className = 'ln en'; en.textContent = l.en;
-    const ar = document.createElement('span');
-    ar.className = 'ln ar'; ar.textContent = l.ar;
     explainEl.appendChild(en);
-    explainEl.appendChild(ar);
+    if (l.ar) {
+      const ar = document.createElement('span');
+      ar.className = 'ln ar'; ar.textContent = l.ar;
+      explainEl.appendChild(ar);
+    }
   }
 }
 
@@ -365,8 +411,8 @@ function explainMove(fen, uci, whiteScore, isMate) {
     lines.push({en:`${side.en} has a clear advantage.`, ar:`${side.ar} عنده ميزة واضحة.`});
   }
 
-  const joke = JOKES[Math.floor(Math.random() * JOKES.length)];
-  lines.push({en: '😄 ' + joke.en, ar: '😄 ' + joke.ar});
+  const quote = QUOTES[Math.floor(Math.random() * QUOTES.length)];
+  lines.push({en: '💬 ' + quote});
   setExplain(lines);
 }
 
@@ -386,13 +432,39 @@ document.getElementById('stop').onclick = () => {
   if (job) engine.postMessage('stop');
 };
 
-// ---------- PGN review ----------
-function classify(loss) {
-  if (loss >= 2) return 'Blunder / خطأ فادح';
-  if (loss >= 1) return 'Mistake / خطأ';
-  if (loss >= 0.5) return 'Inaccuracy / ضعف';
-  return 'Good / جيدة';
+// ---------- PGN review with labels on the board ----------
+function updateReviewNav() {
+  if (!review) { rnavEl.style.display = 'none'; return; }
+  rnavEl.style.display = 'block';
+  if (review.cursor < 0) { rstatusEl.textContent = 'Review ready.'; return; }
+  const it = review.items[review.cursor];
+  rstatusEl.textContent =
+    `Move ${review.cursor + 1} of ${review.items.length}: ${it.moveNo}. ` +
+    `${it.color === 'w' ? 'White' : 'Black'} ${it.san} — ${it.label.toUpperCase()}`;
 }
+
+function showReviewPos(i) {
+  review.cursor = i;
+  game.load(review.fens[i + 1]);
+  sel = null; targets = [];
+  lastResult = null;
+  outEl.textContent = 'Review mode. Use Prev and Next to step through the game.';
+  render();
+  updateReviewNav();
+}
+
+document.getElementById('rprev').onclick = () => {
+  if (review && review.cursor > 0) showReviewPos(review.cursor - 1);
+};
+document.getElementById('rnext').onclick = () => {
+  if (review && review.cursor < review.items.length - 1) showReviewPos(review.cursor + 1);
+};
+document.getElementById('rexit').onclick = () => {
+  review = null;
+  updateReviewNav();
+  render();
+  outEl.textContent = 'Review closed. Press Analyze.';
+};
 
 document.getElementById('review').onclick = async () => {
   if (reviewing) return;
@@ -405,9 +477,9 @@ document.getElementById('review').onclick = async () => {
   if (!hist.length) { reviewOutEl.textContent = 'No moves found in this PGN.'; return; }
 
   reviewing = true; reviewCancel = false;
-  reviewOutEl.innerHTML = '';
+  review = null; updateReviewNav();
+  reviewOutEl.textContent = '';
 
-  // Build every position in the game
   const replay = new Chess();
   const fens = [replay.fen()];
   for (const m of hist) {
@@ -426,52 +498,37 @@ document.getElementById('review').onclick = async () => {
     bests.push(r.best);
   }
 
-  const useUci = notationEl.value === 'UCI';
-  const reviewed = Math.min(scores.length - 1, hist.length);
-  for (let i = 0; i < reviewed; i++) {
+  const n = Math.min(hist.length, scores.length - 1);
+  const items = [];
+  for (let i = 0; i < n; i++) {
     const m = hist[i];
+    const moverWhite = m.color === 'w';
     const before = scores[i], after = scores[i + 1];
-    const loss = m.color === 'w' ? before - after : after - before;
-    const playedUci = uciOf(m);
-    const played = useUci ? playedUci : m.san;
-    const bestSan = pvToSan(fens[i], [bests[i]])[0] || bests[i];
-    const bestShown = useUci ? bests[i] : bestSan;
-    const moveNo = Math.floor(i / 2) + 1;
-    const who = m.color === 'w' ? 'White' : 'Black';
+    const loss = moverWhite ? before - after : after - before;
+    const moverBefore = moverWhite ? before : -before;
+    const moverAfter = moverWhite ? after : -after;
+    const isBest = uciOf(m) === bests[i];
 
-    let text = `${moveNo}. ${who}: ${played}   eval after: ${fmtScore(after)}   ${classify(loss)}`;
-    if (bests[i] !== playedUci) text += `   best was: ${bestShown}`;
+    let label;
+    if (isBest && moverBefore <= -1 && moverAfter >= -0.3) label = 'brilliant';
+    else if (isBest) label = 'great';
+    else if (loss >= 2) label = 'blunder';
+    else if (loss >= 1) label = 'miss';
+    else if (loss >= 0.5) label = 'bad';
+    else if (loss >= 0.2) label = 'mysterious';
+    else if (loss >= 0.1) label = 'good';
+    else label = 'excellent';
 
-    const div = document.createElement('div');
-    div.className = 'rline';
-    div.textContent = text;
-    reviewOutEl.appendChild(div);
+    items.push({label, dest: m.to, san: m.san, moveNo: Math.floor(i / 2) + 1, color: m.color});
   }
 
-  progressEl.textContent = reviewCancel
-    ? `Review stopped after ${reviewed} moves.`
-    : `Review finished: ${reviewed} moves checked at depth ${depth}. Classifications are rough guides, not exact verdicts.`;
-  reviewing = false;
-};
-
-// ---------- Buttons ----------
-document.getElementById('load').onclick = () => {
-  const ok = game.load(fenEl.value.trim());
-  if (!ok) { alert('Invalid FEN'); return; }
-  sel = null; targets = [];
-  onPositionChange();
-};
-document.getElementById('reset').onclick = () => {
-  game.reset(); sel = null; targets = [];
-  onPositionChange();
-};
-document.getElementById('undo').onclick = () => {
-  game.undo(); sel = null; targets = [];
-  onPositionChange();
-};
-document.getElementById('flip').onclick = () => { flipped = !flipped; render(); };
-
-render();
-</script>
-</body>
-</html>
+  if (items.length) {
+    review = {fens, items, cursor: -1};
+    const counts = {};
+    for (const it of items) counts[it.label] = (counts[it.label] || 0) + 1;
+    reviewOutEl.textContent = LABEL_ORDER
+      .filter(l => counts[l])
+      .map(l => `${l}: ${counts[l]}`)
+      .join('\n');
+    progressEl.textContent = reviewCancel
+      ? `Review stopped.
