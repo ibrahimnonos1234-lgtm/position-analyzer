@@ -6,63 +6,473 @@
 <title>Position Analyzer</title>
 <style>
   body{font-family:system-ui,sans-serif;background:#1e1e1e;color:#eee;margin:0;padding:12px;display:flex;flex-direction:column;align-items:center}
-  #board{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:min(95vw,480px);aspect-ratio:1;border:2px solid #555}
-  .sq{display:flex;align-items:center;justify-content:center;font-size:min(9vw,44px);cursor:pointer;user-select:none;min-height:0;min-width:0}
+  #wrap{position:relative;width:min(95vw,480px);aspect-ratio:1}
+  #board{width:100%;height:100%;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border:2px solid #555;box-sizing:border-box}
+  #arrows{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+  .sq{display:flex;align-items:center;justify-content:center;font-size:min(8vw,40px);cursor:pointer;user-select:none;min-width:0;min-height:0}
   .light{background:#f0d9b5}
   .dark{background:#b58863}
   .sel{outline:3px solid #6aa84f;outline-offset:-3px}
   .mv{background:radial-gradient(circle,rgba(0,0,0,.25) 22%,transparent 24%)}
   .controls{width:min(95vw,480px);margin-top:10px}
   input[type=text]{width:100%;box-sizing:border-box;padding:8px;font-size:15px;margin-bottom:6px}
-  button{background:#3d7a3d;color:#fff;border:0;border-radius:6px;padding:10px 14px;margin:3px 6px 3px 0;font-size:15px}
-  #out{background:#2a2a2a;border-radius:8px;padding:10px;margin-top:8px;font-family:monospace;white-space:pre-wrap;word-break:break-word;min-height:120px}
-  #explain{background:#24303a;border-radius:8px;padding:10px;margin-top:8px;line-height:1.7}
-  #explain h3{margin:0 0 6px 0;font-size:16px;color:#9fd3ff}
+  textarea{width:100%;box-sizing:border-box;min-height:90px;padding:8px;font-size:14px;font-family:monospace;margin-top:6px;background:#2a2a2a;color:#eee;border:1px solid #444;border-radius:6px}
+  button,select{background:#3d7a3d;color:#fff;border:0;border-radius:6px;padding:10px 14px;margin:3px 6px 3px 0;font-size:15px}
+  select{background:#2a2a2a}
+  .note{color:#aaa;font-size:13px;margin:4px 0 8px 0;line-height:1.5}
+  .box{background:#2a2a2a;border-radius:8px;padding:10px;margin-top:8px;font-family:monospace;white-space:pre-wrap;word-break:break-word;min-height:80px}
+  #out{min-height:120px}
+  .panel{background:#24303a;border-radius:8px;padding:10px;margin-top:8px;line-height:1.7}
+  .panel h3{margin:0 0 6px 0;font-size:16px;color:#9fd3ff}
   .ln{display:block;margin:4px 0}
   .ar{direction:rtl;text-align:right;color:#ffe9a8;font-family:inherit}
   .en{direction:ltr;text-align:left}
-  .joke{border-top:1px solid #3a4a58;margin-top:8px;padding-top:8px;color:#c9f7c9}
+  .rline{font-family:monospace;font-size:14px;border-bottom:1px solid #3a4a58;padding:4px 0}
 </style>
 </head>
 <body>
-<div id="board"></div>
+<div id="wrap">
+  <div id="board"></div>
+  <svg id="arrows" viewBox="0 0 800 800"></svg>
+</div>
+
 <div class="controls">
   <input type="text" id="fen" placeholder="Paste a FEN (or leave as is)">
   <button id="load">Load FEN</button>
   <button id="flip">Flip</button>
   <button id="reset">Start position</button>
+  <button id="undo">Undo</button>
   <br>
-  Depth: <input type="range" id="depth" min="8" max="25" value="16">
-  <span id="dv">16</span>
+  Depth: <input type="range" id="depth" min="1" max="20" value="12">
+  <span id="dv">12</span>
+  <div class="note">Higher depth = stronger but slower. Depth 15 and above can take a long time on a phone.<br>العمق الأعلى أقوى بس أبطأ. فوق 15 ممكن ياخذ وقت طويل.</div>
+  Notation:
+  <select id="notation">
+    <option value="SAN">SAN (Nf3)</option>
+    <option value="UCI">UCI (g1f3)</option>
+  </select>
   <br>
   <button id="analyze">Analyze</button>
   <button id="stop">Stop</button>
-  <div id="out">Loading engine...</div>
-  <div id="explain">
+  <div id="out" class="box">Loading engine...</div>
+
+  <div class="panel">
     <h3>Explanation / الشرح</h3>
     <div id="explainBody">
       <span class="ln en">Press Analyze to see why the top move is best.</span>
       <span class="ln ar">اضغط تحليل وشوف ليش هذي أحسن نقلة.</span>
     </div>
   </div>
+
+  <div class="panel">
+    <h3>Moves / النقلات</h3>
+    <div id="moves" class="box">No moves yet.</div>
+  </div>
+
+  <div class="panel">
+    <h3>PGN review / مراجعة الـ PGN</h3>
+    <div class="note">Paste a finished game. The engine checks each move at the depth above, so long games take a while.</div>
+    <textarea id="pgn" placeholder="Paste a finished game in PGN here"></textarea>
+    <button id="review">Review game</button>
+    <div id="progress" class="note"></div>
+    <div id="review-out"></div>
+  </div>
 </div>
+
 <script src="lib/chess.min.js"></script>
 <script>
 const game = new Chess();
 let flipped = false, sel = null, targets = [];
+let lastResult = null, reviewing = false, reviewCancel = false;
+let job = null, ignoreBest = 0, engineName = 'Stockfish';
+
 const boardEl = document.getElementById('board');
+const svgEl = document.getElementById('arrows');
 const outEl = document.getElementById('out');
 const fenEl = document.getElementById('fen');
 const depthEl = document.getElementById('depth');
+const dvEl = document.getElementById('dv');
+const notationEl = document.getElementById('notation');
 const explainEl = document.getElementById('explainBody');
-const PIECES = {p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚'};
+const movesEl = document.getElementById('moves');
+const pgnEl = document.getElementById('pgn');
+const progressEl = document.getElementById('progress');
+const reviewOutEl = document.getElementById('review-out');
 
+const PIECES = {p:'♟', n:'♞', b:'♝', r:'♜', q:'♛', k:'♚'};
 const NAMES = {
   p: {en:'pawn', ar:'البيدق'}, n: {en:'knight', ar:'الفرس'},
   b: {en:'bishop', ar:'الفيل'}, r: {en:'rook', ar:'القلعة'},
   q: {en:'queen', ar:'الوزير'}, k: {en:'king', ar:'الملك'}
 };
-
 const JOKES = [
   {en:'Why did the king stay calm? He always has people checking on him.', ar:'ليش الملك دايم هادي؟ لأن الكل يسولف عليه بالشيكات.'},
-  {en:'Why don\'t p
+  {en:'Why don\'t pawns ever get invited to parties? They always get pushed around.', ar:'ليش البيدق ما ينعزم للحفلات؟ لأنه دايم يندفع من كل مكان.'},
+  {en:'What did the rook say to the bishop? "You always go diagonal, never straight!"', ar:'شنو قالت القلعة للفيل؟ "انت دايم تمشي قطري، ماكو استقامة عندك!"'},
+  {en:'Why was the knight so good at jumping? He never looked before he leapt.', ar:'ليش الفرس شاطر بالقفز؟ لأنه ما يبحث قبل ما يطلع.'},
+  {en:'Chess is like life: everyone has a plan until the first move.', ar:'الشطرنج مثل الحياة، الكل عنده خطة لحد ما يجي أول نقلة.'},
+  {en:'Why did the queen get a promotion? She knew how to cover all the ground.', ar:'ليش الوزير انترفع؟ لأنه يغطي كل الساحة.'},
+  {en:'Stop saying "I\'m not losing, I\'m just developing." Your king is in the corner.', ar:'بس خلاص قول "ما خسرت، عم أطوّر". الملك تعبان بالزاوية.'}
+];
+
+depthEl.oninput = () => dvEl.textContent = depthEl.value;
+
+// ---------- Engine (Stockfish over a Web Worker) ----------
+const engine = new Worker('stockfish/stockfish.js');
+
+engine.onmessage = e => {
+  const line = typeof e.data === 'string' ? e.data : '';
+  if (line.startsWith('id name')) engineName = line.slice(8);
+  if (line === 'readyok' && !job) outEl.textContent = 'Engine loaded. Press Analyze.';
+  if (line.startsWith('info') && line.includes(' pv ') && job) job.info = line;
+  if (line.startsWith('bestmove')) {
+    if (ignoreBest > 0) { ignoreBest--; return; }
+    if (!job) return;
+    const j = job;
+    job = null;
+    j.resolve({fen: j.fen, depth: j.depth, best: line.split(' ')[1], info: j.info});
+  }
+};
+engine.postMessage('uci');
+engine.postMessage('isready');
+
+function runEngine(fen, depth) {
+  return new Promise(resolve => {
+    if (job) {
+      // Cancel the running search. Its bestmove will arrive later, so ignore it.
+      ignoreBest++;
+      const old = job;
+      job = null;
+      old.resolve(null);
+      engine.postMessage('stop');
+    }
+    job = {fen, depth, resolve, info: null};
+    engine.postMessage('position fen ' + fen);
+    engine.postMessage('go depth ' + depth);
+  });
+}
+
+function parseResult(res) {
+  if (!res || !res.info) return null;
+  const side = res.fen.split(' ')[1];
+  const sign = side === 'w' ? 1 : -1;
+  const mt = res.info.match(/score mate (-?\d+)/);
+  const ct = res.info.match(/score cp (-?\d+)/);
+  const pv = res.info.split(' pv ')[1].trim().split(/\s+/);
+  return {
+    fen: res.fen,
+    best: res.best,
+    pv,
+    depth: res.depth,
+    mate: mt ? (+mt[1]) * sign : null,
+    whiteCp: !mt && ct ? (+ct[1] / 100) * sign : 0
+  };
+}
+
+function wScore(r) {
+  return r.mate !== null ? (r.mate > 0 ? 99 : -99) : r.whiteCp;
+}
+
+function evalText(r) {
+  if (r.mate !== null) return (r.mate > 0 ? 'White' : 'Black') + ' mates in ' + Math.abs(r.mate);
+  return (r.whiteCp > 0 ? '+' : '') + r.whiteCp.toFixed(2);
+}
+
+function fmtScore(s) {
+  if (s >= 99) return 'mate for White';
+  if (s <= -99) return 'mate for Black';
+  return (s > 0 ? '+' : '') + s.toFixed(2);
+}
+
+// ---------- Board ----------
+function sqCenter(sq) {
+  const f = 'abcdefgh'.indexOf(sq[0]);
+  const rk = +sq[1];
+  const col = flipped ? 7 - f : f;
+  const row = flipped ? rk - 1 : 8 - rk;
+  return [(col + 0.5) * 100, (row + 0.5) * 100];
+}
+
+function drawArrow() {
+  svgEl.innerHTML = '';
+  const r = lastResult;
+  if (!r || r.fen !== game.fen() || !r.best || r.best.length < 4) return;
+  const a = sqCenter(r.best.slice(0, 2));
+  const b = sqCenter(r.best.slice(2, 4));
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  if (!len) return;
+  const ux = dx / len, uy = dy / len;
+  const headLen = 34, headW = 22;
+  const bx = b[0] - ux * headLen, by = b[1] - uy * headLen;
+  const px = -uy, py = ux;
+  const pts = `${b[0]},${b[1]} ${bx + px * headW},${by + py * headW} ${bx - px * headW},${by - py * headW}`;
+  svgEl.innerHTML =
+    `<line x1="${a[0]}" y1="${a[1]}" x2="${bx}" y2="${by}" stroke="rgba(46,204,113,0.85)" stroke-width="16" stroke-linecap="round"/>` +
+    `<polygon points="${pts}" fill="rgba(46,204,113,0.85)"/>`;
+}
+
+function render() {
+  boardEl.innerHTML = '';
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const rr = flipped ? 7 - r : r, cc = flipped ? 7 - c : c;
+    const sq = 'abcdefgh'[cc] + (8 - rr);
+    const d = document.createElement('div');
+    d.className = 'sq ' + (((rr + cc) % 2) ? 'dark' : 'light');
+    if (sel === sq) d.classList.add('sel');
+    if (targets.includes(sq)) d.classList.add('mv');
+    const p = game.get(sq);
+    if (p) {
+      d.textContent = PIECES[p.type];
+      d.style.color = p.color === 'w' ? '#fff' : '#000';
+      d.style.textShadow = p.color === 'w' ? '0 0 2px #000' : 'none';
+    }
+    d.onclick = () => click(sq);
+    boardEl.appendChild(d);
+  }
+  fenEl.value = game.fen();
+  renderMoves();
+  drawArrow();
+}
+
+function click(sq) {
+  if (sel && targets.includes(sq)) {
+    game.move({from: sel, to: sq, promotion: 'q'});
+    sel = null; targets = [];
+    onPositionChange();
+    return;
+  }
+  const p = game.get(sq);
+  if (p) {
+    sel = sq;
+    targets = game.moves({square: sq, verbose: true}).map(m => m.to);
+  } else {
+    sel = null; targets = [];
+  }
+  render();
+}
+
+function onPositionChange(msg) {
+  if (job) { engine.postMessage('stop'); }
+  lastResult = null;
+  render();
+  outEl.textContent = msg || 'Position changed. Press Analyze.';
+  setExplain([
+    {en:'Press Analyze to see why the top move is best.', ar:'اضغط تحليل وشوف ليش هذي أحسن نقلة.'}
+  ]);
+}
+
+// ---------- Notation and move list ----------
+function uciOf(m) {
+  return m.from + m.to + (m.promotion || '');
+}
+
+function renderMoves() {
+  const hist = game.history({verbose: true});
+  if (!hist.length) { movesEl.textContent = 'No moves yet.'; return; }
+  const useUci = notationEl.value === 'UCI';
+  let s = '';
+  hist.forEach((m, i) => {
+    if (i % 2 === 0) s += (i / 2 + 1) + '. ';
+    s += (useUci ? uciOf(m) : m.san) + ' ';
+    if (i % 2 === 1) s += '\n';
+  });
+  movesEl.textContent = s.trim();
+}
+
+function pvToSan(fen, uciMoves) {
+  const t = new Chess(fen);
+  const out = [];
+  for (const u of uciMoves) {
+    const m = t.move({from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4]});
+    if (!m) break;
+    out.push(m.san);
+  }
+  return out;
+}
+
+function showResult(r) {
+  const useUci = notationEl.value === 'UCI';
+  const top = r.pv.slice(0, 10);
+  const lineText = useUci ? top.join(' ') : pvToSan(r.fen, top).join(' ');
+  const bestSan = pvToSan(r.fen, [r.best])[0] || r.best;
+  outEl.textContent =
+    `Engine: ${engineName}\n` +
+    `Depth: ${r.depth}\n` +
+    `Evaluation (White): ${evalText(r)}\n` +
+    `Best move: ${useUci ? r.best : bestSan}\n` +
+    `Best line: ${lineText}`;
+  drawArrow();
+  explainMove(r.fen, r.best, wScore(r), r.mate !== null);
+}
+
+notationEl.onchange = () => {
+  renderMoves();
+  if (lastResult && lastResult.fen === game.fen()) showResult(lastResult);
+};
+
+// ---------- Explanation (English + Iraqi Arabic) ----------
+function setExplain(lines) {
+  explainEl.innerHTML = '';
+  for (const l of lines) {
+    const en = document.createElement('span');
+    en.className = 'ln en'; en.textContent = l.en;
+    const ar = document.createElement('span');
+    ar.className = 'ln ar'; ar.textContent = l.ar;
+    explainEl.appendChild(en);
+    explainEl.appendChild(ar);
+  }
+}
+
+function explainMove(fen, uci, whiteScore, isMate) {
+  const t = new Chess(fen);
+  const mover = t.turn();
+  const m = t.move({from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4]});
+  if (!m) { setExplain([{en:'No explanation available.', ar:'ماكو شرح متوفر.'}]); return; }
+
+  const lines = [];
+  const who = mover === 'w' ? {en:'White', ar:'الأبيض'} : {en:'Black', ar:'الأسود'};
+  const piece = NAMES[m.piece];
+  lines.push({
+    en: `${who.en} plays ${m.san}: move the ${piece.en}.`,
+    ar: `${who.ar} يلعب ${m.san}: يحرّك ${piece.ar}.`
+  });
+  if (m.captured) {
+    const cp = NAMES[m.captured];
+    lines.push({en: `It captures a ${cp.en}, winning material.`, ar: `ياخذ ${cp.ar}، يعني يكسب ماده.`});
+  }
+  if (m.flags.includes('k') || m.flags.includes('q')) {
+    lines.push({en: 'It castles, bringing the king to safety and the rook into play.', ar: 'يسوي تبييت، يحمي الملك ويطلع القلعة للّعب.'});
+  }
+  if (m.promotion) {
+    const pr = NAMES[m.promotion];
+    lines.push({en: `The pawn promotes to a ${pr.en}.`, ar: `البيدق يصير ${pr.ar}.`});
+  }
+  if (t.in_checkmate()) {
+    lines.push({en:'It is checkmate.', ar:'هذي كش مات.'});
+  } else if (t.in_check()) {
+    lines.push({en:'It gives check, forcing the opponent to respond.', ar:'يعطي كش، ويجبر الخصم يرد.'});
+  }
+
+  const advantage = Math.abs(whiteScore);
+  const side = whiteScore > 0 ? {en:'White', ar:'الأبيض'} : {en:'Black', ar:'الأسود'};
+  if (isMate) {
+    lines.push({en:'Forced mate is available.', ar:'كش مات مضمون.'});
+  } else if (advantage < 0.3) {
+    lines.push({en:'The position is roughly equal.', ar:'الوضع متعادل تقريباً.'});
+  } else if (advantage < 1.5) {
+    lines.push({en:`${side.en} has a slight advantage.`, ar:`${side.ar} عنده ميزة بسيطة.`});
+  } else {
+    lines.push({en:`${side.en} has a clear advantage.`, ar:`${side.ar} عنده ميزة واضحة.`});
+  }
+
+  const joke = JOKES[Math.floor(Math.random() * JOKES.length)];
+  lines.push({en: '😄 ' + joke.en, ar: '😄 ' + joke.ar});
+  setExplain(lines);
+}
+
+// ---------- Analyze / Stop ----------
+document.getElementById('analyze').onclick = async () => {
+  if (reviewing) { outEl.textContent = 'Review is running. Press Stop first.'; return; }
+  if (game.game_over()) { outEl.textContent = 'Game is over.'; return; }
+  outEl.textContent = 'Analyzing...';
+  const r = parseResult(await runEngine(game.fen(), +depthEl.value));
+  if (!r) { outEl.textContent = 'Search stopped before a result.'; return; }
+  lastResult = r;
+  showResult(r);
+};
+
+document.getElementById('stop').onclick = () => {
+  reviewCancel = true;
+  if (job) engine.postMessage('stop');
+};
+
+// ---------- PGN review ----------
+function classify(loss) {
+  if (loss >= 2) return 'Blunder / خطأ فادح';
+  if (loss >= 1) return 'Mistake / خطأ';
+  if (loss >= 0.5) return 'Inaccuracy / ضعف';
+  return 'Good / جيدة';
+}
+
+document.getElementById('review').onclick = async () => {
+  if (reviewing) return;
+  const g = new Chess();
+  if (!g.load_pgn(pgnEl.value.trim())) {
+    reviewOutEl.textContent = 'Could not read this PGN. Check the moves and try again.';
+    return;
+  }
+  const hist = g.history({verbose: true});
+  if (!hist.length) { reviewOutEl.textContent = 'No moves found in this PGN.'; return; }
+
+  reviewing = true; reviewCancel = false;
+  reviewOutEl.innerHTML = '';
+
+  // Build every position in the game
+  const replay = new Chess();
+  const fens = [replay.fen()];
+  for (const m of hist) {
+    replay.move({from: m.from, to: m.to, promotion: m.promotion});
+    fens.push(replay.fen());
+  }
+
+  const depth = +depthEl.value;
+  const scores = [], bests = [];
+  for (let i = 0; i < fens.length; i++) {
+    if (reviewCancel) break;
+    progressEl.textContent = `Analyzing position ${i + 1} of ${fens.length}...`;
+    const r = parseResult(await runEngine(fens[i], depth));
+    if (!r) break;
+    scores.push(wScore(r));
+    bests.push(r.best);
+  }
+
+  const useUci = notationEl.value === 'UCI';
+  const reviewed = Math.min(scores.length - 1, hist.length);
+  for (let i = 0; i < reviewed; i++) {
+    const m = hist[i];
+    const before = scores[i], after = scores[i + 1];
+    const loss = m.color === 'w' ? before - after : after - before;
+    const playedUci = uciOf(m);
+    const played = useUci ? playedUci : m.san;
+    const bestSan = pvToSan(fens[i], [bests[i]])[0] || bests[i];
+    const bestShown = useUci ? bests[i] : bestSan;
+    const moveNo = Math.floor(i / 2) + 1;
+    const who = m.color === 'w' ? 'White' : 'Black';
+
+    let text = `${moveNo}. ${who}: ${played}   eval after: ${fmtScore(after)}   ${classify(loss)}`;
+    if (bests[i] !== playedUci) text += `   best was: ${bestShown}`;
+
+    const div = document.createElement('div');
+    div.className = 'rline';
+    div.textContent = text;
+    reviewOutEl.appendChild(div);
+  }
+
+  progressEl.textContent = reviewCancel
+    ? `Review stopped after ${reviewed} moves.`
+    : `Review finished: ${reviewed} moves checked at depth ${depth}. Classifications are rough guides, not exact verdicts.`;
+  reviewing = false;
+};
+
+// ---------- Buttons ----------
+document.getElementById('load').onclick = () => {
+  const ok = game.load(fenEl.value.trim());
+  if (!ok) { alert('Invalid FEN'); return; }
+  sel = null; targets = [];
+  onPositionChange();
+};
+document.getElementById('reset').onclick = () => {
+  game.reset(); sel = null; targets = [];
+  onPositionChange();
+};
+document.getElementById('undo').onclick = () => {
+  game.undo(); sel = null; targets = [];
+  onPositionChange();
+};
+document.getElementById('flip').onclick = () => { flipped = !flipped; render(); };
+
+render();
+</script>
+</body>
+</html>
