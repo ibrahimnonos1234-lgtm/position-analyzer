@@ -23,23 +23,22 @@ jobs:
         run: |
           mkdir -p www/lib
           curl -fL https://cdn.jsdelivr.net/npm/chess.js@0.10.3/chess.js -o www/lib/chess.min.js
-          head -c 300 www/lib/chess.min.js; echo
           grep -q "Chess" www/lib/chess.min.js
 
       - name: Download Stockfish engine
         run: |
           npm install stockfish@16.0.0 --prefix /tmp/sf
           PKG=/tmp/sf/node_modules/stockfish
+          F_JS=$(find "$PKG" -name 'stockfish-nnue-16-single.js' | head -1)
+          F_WASM=$(find "$PKG" -name 'stockfish-nnue-16-single.wasm' | head -1)
+          echo "JS:   $F_JS"
+          echo "WASM: $F_WASM"
+          test -n "$F_JS"
+          test -n "$F_WASM"
           mkdir -p www/stockfish
-          echo "--- JS and WASM files in package ---"
-          find "$PKG" -type f \( -name '*.js' -o -name '*.wasm' \) -print
-          find "$PKG" -type f \( -name '*.js' -o -name '*.wasm' \) -exec cp {} www/stockfish/ \;
-          echo "--- www/stockfish after copy ---"
+          cp "$F_JS" www/stockfish/stockfish-nnue-16-single.js
+          cp "$F_WASM" www/stockfish/stockfish-nnue-16-single.wasm
           ls -la www/stockfish
-          ENGINE=$(ls -S www/stockfish/*.js | head -1)
-          echo "Engine candidate (largest JS): $ENGINE"
-          cp "$ENGINE" www/stockfish/stockfish.js
-          ls -la www/stockfish/stockfish.js
 
       - name: Set up Capacitor Android project
         run: |
