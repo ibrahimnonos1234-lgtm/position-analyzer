@@ -19,11 +19,21 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Download chess.min.js
+      - name: Download chess library
         run: |
           mkdir -p www/lib
-          curl -fL https://cdn.jsdelivr.net/npm/chess.js/dist/chess.min.js -o www/lib/chess.min.js
+          curl -fL https://cdn.jsdelivr.net/npm/chess.js@0.10.3/chess.js -o www/lib/chess.min.js
           ls -la www/lib
+
+      - name: Download Stockfish engine
+        run: |
+          mkdir -p www/stockfish
+          npm install stockfish@16.0.0 --prefix /tmp/sf
+          find /tmp/sf/node_modules/stockfish -type f | head -50
+          JS=$(find /tmp/sf/node_modules/stockfish -name 'stockfish*.js' ! -name '*min*' | head -1)
+          cp "$JS" www/stockfish/stockfish.js
+          find /tmp/sf/node_modules/stockfish -name '*.wasm' -exec cp {} www/stockfish/ \;
+          ls -la www/stockfish
 
       - name: Set up Capacitor Android project
         run: |
