@@ -19,6 +19,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Download chess.min.js
+        run: |
+          mkdir -p www/lib
+          curl -fL https://cdn.jsdelivr.net/npm/chess.js/dist/chess.min.js -o www/lib/chess.min.js
+          ls -la www/lib
+
       - name: Set up Capacitor Android project
         run: |
           npm init -y
